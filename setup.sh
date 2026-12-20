@@ -695,6 +695,21 @@ update_stack() {
   set_env_var "CLIENT_TAG" "$target_tag"
   info "Using release channel: $target_tag"
 
+  local cur_lua_workers lua_workers
+  cur_lua_workers="$(get_env_var "LUA_WORKERS")"
+  lua_workers="${cur_lua_workers:-2}"
+  if [ "$auto_yes" -eq 0 ]; then
+    while true; do
+      local raw_lua_workers
+      raw_lua_workers=$(prompt_default "Number of LuaWorker replicas (>= 1)" "$lua_workers")
+      if [[ "$raw_lua_workers" =~ ^[0-9]+$ ]] && [ "$raw_lua_workers" -ge 1 ]; then
+        lua_workers="$raw_lua_workers"
+        break
+      fi
+      err "LuaWorker replicas must be an integer >= 1."
+    done
+  fi
+
   backup_stack_configs
 
   local new_compose="docker-compose.yml.new.$$"
@@ -733,6 +748,7 @@ update_stack() {
   sync_caddy_fragment "client"
 
   sync_missing_env_vars ".env.example" ".env"
+  set_env_var "LUA_WORKERS" "$lua_workers"
 
   info "Applying updates (creating new services & removing obsolete containers)..."
   docker_compose_cmd up -d --remove-orphans
@@ -747,6 +763,14 @@ run_wizard() {
   print_banner
   check_docker
   prepare_base_files
+
+  local existing_db_pass existing_bus_key existing_owner_pass existing_owner_login existing_owner_email existing_lua_workers
+  existing_db_pass="$(get_env_var "DB_PASS")"
+  existing_bus_key="$(get_env_var "BUS_SIGNING_KEY")"
+  existing_owner_pass="$(get_env_var "OWNER_PASS")"
+  existing_owner_login="$(get_env_var "OWNER_LOGIN")"
+  existing_owner_email="$(get_env_var "OWNER_EMAIL")"
+  existing_lua_workers="$(get_env_var "LUA_WORKERS")"
 
   step "1. Environment Deployment Mode"
   echo "   [1] Production — Live server with custom domain names and automated HTTPS (Let's Encrypt)"
@@ -868,7 +892,7 @@ run_wizard() {
       echo ""
       local email_attempts=0
       while true; do
-        owner_email=$(prompt_default "Administrator email (used for Let's Encrypt SSL certificates, e.g. admin@example.com)" "")
+        owner_email=$(prompt_default "Administrator email (used for Let's Encrypt SSL certificates, e.g. admin@example.com)" "${existing_owner_email:-}")
         if [[ "$owner_email" == *"@"* ]]; then break; fi
         email_attempts=$((email_attempts + 1))
         if [ "$email_attempts" -ge 3 ]; then
@@ -949,21 +973,44 @@ run_wizard() {
   # ── Security & Credentials ──────────────────────────────────────────────────
   step "4. Security & Administrator Credentials"
   
-  local gen_db_pass
-  gen_db_pass="$(generate_pass 24)"
   local db_pass
-  db_pass=$(prompt_secret_or_gen "PostgreSQL Database Password" "$gen_db_pass")
+  if [ -n "$existing_db_pass" ]; then
+    db_pass="$existing_db_pass"
+    info "Keeping existing PostgreSQL password from .env (edit DB_PASS to change it)."
+  else
+    local gen_db_pass
+    gen_db_pass="$(generate_pass 24)"
+    db_pass=$(prompt_secret_or_gen "PostgreSQL Database Password" "$gen_db_pass")
+  fi
 
   local bus_key
-  bus_key="$(generate_hex 32)"
+  if [ -n "$existing_bus_key" ]; then
+    bus_key="$existing_bus_key"
+  else
+    bus_key="$(generate_hex 32)"
+  fi
 
   local owner_login
-  owner_login=$(prompt_default "Administrator (Owner) login" "owner")
+  owner_login=$(prompt_default "Administrator (Owner) login" "${existing_owner_login:-owner}")
 
-  local gen_owner_pass
-  gen_owner_pass="$(generate_pass 16)"
   local owner_pass
-  owner_pass=$(prompt_secret_or_gen "Administrator (Owner) password" "$gen_owner_pass")
+  if [ -n "$existing_owner_pass" ]; then
+    owner_pass="$existing_owner_pass"
+    info "Keeping existing Owner password from .env (edit OWNER_PASS to change it)."
+  else
+    local gen_owner_pass
+    gen_owner_pass="$(generate_pass 16)"
+    owner_pass=$(prompt_secret_or_gen "Administrator (Owner) password" "$gen_owner_pass")
+  fi
+
+  local lua_workers
+  while true; do
+    lua_workers=$(prompt_default "Number of LuaWorker replicas (>= 1)" "${existing_lua_workers:-2}")
+    if [[ "$lua_workers" =~ ^[0-9]+$ ]] && [ "$lua_workers" -ge 1 ]; then
+      break
+    fi
+    err "LuaWorker replicas must be an integer >= 1."
+  done
 
   # ── Write Configuration (.env) ──────────────────────────────────────────────
   step "5. Release Channel & Writing Configuration"
@@ -1025,6 +1072,7 @@ run_wizard() {
 
   set_env_var "DB_PASS" "$db_pass"
   set_env_var "BUS_SIGNING_KEY" "$bus_key"
+  set_env_var "LUA_WORKERS" "$lua_workers"
   set_env_var "OWNER_LOGIN" "$owner_login"
   set_env_var "OWNER_PASS" "$owner_pass"
   set_env_var "OWNER_EMAIL" "$owner_email"
