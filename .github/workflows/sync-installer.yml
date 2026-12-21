@@ -1,0 +1,65 @@
+name: Sync installer from SaviorBill
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: SaviorBill commit SHA or branch
+        required: true
+        default: master
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-installer
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Fetch and generate installer files
+        env:
+          SOURCE_REF: ${{ inputs.source_ref }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$SOURCE_REF" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            echo "::error::Invalid source_ref: $SOURCE_REF"
+            exit 1
+          fi
+          curl -fsSL --retry 3 --retry-delay 2 \
+            "https://raw.githubusercontent.com/UNVISLATE/SaviorBill/${SOURCE_REF}/deploy/setup.sh" \
+            -o setup.sh.new
+          bash -n setup.sh.new
+          mv setup.sh.new setup.sh
+          python3 - <<'PY'
+          from pathlib import Path
+
+          css_line = "# <style>body{background:#0d1117;color:#c9d1d9;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;white-space:pre-wrap;word-break:break-word;padding:16px;margin:0;font-size:13px;line-height:1.5;}</style>"
+          source = Path("setup.sh").read_text(encoding="utf-8")
+          first, sep, rest = source.partition("\n")
+          if first.startswith("#!"):
+              page = f"{first}{sep}{css_line}{sep}{rest}"
+          else:
+              page = f"{css_line}\n{source}"
+          Path("index.html").write_text(page, encoding="utf-8", newline="")
+          PY
+
+      - name: Commit and push if changed
+        env:
+          SOURCE_REF: ${{ inputs.source_ref }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet -- setup.sh index.html; then
+            echo "Installer copies are already up to date."
+            exit 0
+          fi
+          git add setup.sh index.html
+          git commit -m "chore(setup): sync installer from SaviorBill@${SOURCE_REF:0:7}"
+          git push
