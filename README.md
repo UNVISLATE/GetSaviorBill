@@ -1,5 +1,9 @@
 # get.saviorbill.com
 
+`setup.sh` и `index.html` в этом репозитории автоматически синхронизируются из
+[`UNVISLATE/SaviorBill/deploy/setup.sh`](https://github.com/UNVISLATE/SaviorBill/blob/master/deploy/setup.sh)
+workflow-ом `Sync installer to GetSaviorBill`. Не редактируйте их вручную.
+
 ### Быстрая установка
 
 ```bash
